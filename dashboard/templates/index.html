@@ -1,0 +1,536 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDN QoS Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            color-scheme: light;
+            font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: linear-gradient(180deg, #0f172a 0%, #1e293b 45%, #e2e8f0 100%);
+            color: #e2e8f0;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            overflow-x: hidden;
+            background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.22), transparent 25%),
+                        radial-gradient(circle at top right, rgba(16, 185, 129, 0.2), transparent 22%),
+                        linear-gradient(180deg, #0f172a 0%, #1e293b 45%, #e2e8f0 100%);
+        }
+        .page {
+            max-width: none;
+            width: calc(100vw - 32px);
+            margin: 0 auto;
+            padding: 24px 16px 32px;
+        }
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+        .title-block { display: grid; gap: 10px; }
+        .title-block h1 {
+            margin: 0;
+            font-size: clamp(2rem, 3vw, 3rem);
+            letter-spacing: -0.04em;
+            line-height: 1.05;
+            color: #f8fafc;
+        }
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.75rem 1.15rem;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #22c55e, #2563eb);
+            color: white;
+            font-weight: 700;
+            font-size: 0.88rem;
+            box-shadow: 0 14px 30px rgba(37, 99, 235, 0.18);
+        }
+        .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        .button {
+            border: none;
+            border-radius: 999px;
+            padding: 0.75rem 1.25rem;
+            font-size: 0.88rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+            text-decoration: none;
+        }
+        .button.primary {
+            background: #2563eb;
+            color: white;
+            box-shadow: 0 14px 30px rgba(37, 99, 235, 0.25);
+        }
+        .button.secondary {
+            background: rgba(255,255,255,0.1);
+            color: #f8fafc;
+            border: 1px solid rgba(255,255,255,0.12);
+        }
+        .button:hover { transform: translateY(-2px); }
+        .status-bar {
+            margin-top: 10px;
+            padding: 14px 18px;
+            background: rgba(15, 23, 42, 0.92);
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 0.88rem;
+            color: #cbd5e1;
+        }
+        .status-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 999px;
+            background: #22c55e;
+            box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.14);
+        }
+        .dashboard-grid { display: grid; gap: 18px; grid-template-columns: 2.4fr 1fr; align-items: start; }
+        .chart-row { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .summary-grid {
+            grid-column: span 2;
+            display: grid;
+            gap: 14px;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .summary-card {
+            background: rgba(15, 23, 42, 0.88);
+            border-radius: 24px;
+            padding: 22px 24px;
+            box-shadow: 0 18px 42px rgba(15, 23, 42, 0.2);
+            border: 1px solid rgba(255,255,255,0.08);
+            backdrop-filter: blur(14px);
+        }
+        .summary-card h3 {
+            margin: 0 0 8px;
+            font-size: 0.76rem;
+            letter-spacing: 0.16em;
+            color: #94a3b8;
+            text-transform: uppercase;
+        }
+        .summary-card p {
+            margin: 0;
+            font-size: 1.95rem;
+            font-weight: 800;
+            color: #f8fafc;
+        }
+        .panel {
+            background: rgba(15, 23, 42, 0.95);
+            border-radius: 24px;
+            box-shadow: 0 18px 48px rgba(15, 23, 42, 0.26);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            overflow: hidden;
+            min-height: auto;
+        }
+        .panel-header { padding: 18px 18px 0; }
+        .panel-header h2 { margin: 0; font-size: 0.98rem; color: #f8fafc; }
+        .panel-header p { margin: 6px 0 0; color: #94a3b8; font-size: 0.9rem; }
+        .chart-area { padding: 12px 16px 16px; min-height: 160px; }
+        .chart-area canvas { width: 100% !important; height: 100% !important; }
+        #trafficChart { cursor: pointer; }
+        .log-panel { display: flex; flex-direction: column; min-height: 520px; }
+        .log-table-wrap { overflow-x: auto; width: 100%; max-height: 440px; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: unset;
+        }
+        th, td {
+            padding: 12px 14px;
+            text-align: left;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+        }
+        th {
+            color: #cbd5e1;
+            font-size: 0.85rem;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            background: rgba(15, 23, 42, 0.75);
+        }
+        td { color: #e2e8f0; font-size: 0.95rem; }
+        tbody tr:hover { background: rgba(255,255,255,0.04); }
+        .empty-state { padding: 32px; text-align: center; color: #94a3b8; font-size: 1rem; }
+        .filter-pill {
+            border: 1px solid rgba(255,255,255,0.12);
+            background: rgba(255,255,255,0.05);
+            color: #f8fafc;
+            padding: 10px 16px;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: background 0.2s ease, transform 0.2s ease;
+            font-size: 0.92rem;
+            font-weight: 600;
+        }
+        .filter-pill:hover { transform: translateY(-1px); background: rgba(255,255,255,0.12); }
+        .filter-pill.active { background: #2563eb; color: white; border-color: #2563eb; }
+        .small-note { margin: 12px 0 0; color: #94a3b8; font-size: 0.95rem; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; margin-top: 20px; }
+        .metric-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border-radius: 999px;
+            padding: 12px 18px;
+            background: rgba(255,255,255,0.08);
+            color: #f8fafc;
+            font-weight: 700;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        @media (max-width: 760px) {
+            .dashboard-grid { grid-template-columns: 1fr; }
+            .summary-grid { grid-template-columns: 1fr; }
+            .stats-grid { grid-template-columns: 1fr; }
+            .chart-row { grid-template-columns: 1fr; }
+            .panel { min-height: auto; }
+        }
+        @media (max-width: 640px) {
+            .page { padding: 20px 16px 32px; }
+            .actions, .status-bar { width: 100%; }
+            .actions { flex-direction: column; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <header>
+            <div class="title-block">
+                <div class="badge">QoS Performance Lab</div>
+                <h1>SDN Priority Monitoring</h1>
+                <div class="status-bar">
+                    <span class="status-dot"></span>
+                    <span id="statusText">Connecting to backend...</span>
+                </div>
+            </div>
+            <div class="actions">
+                <a href="/download/logs.csv" class="button primary">Download CSV</a>
+                <button class="button secondary" onclick="updateDashboard()">Refresh</button>
+            </div>
+        </header>
+
+        <div class="summary-grid">
+            <div class="summary-card">
+                <h3>Total Event Logs</h3>
+                <p id="totalLogs">0</p>
+            </div>
+            <div class="summary-card">
+                <h3>Distinct Service Classes</h3>
+                <p id="serviceCount">0</p>
+            </div>
+            <div class="summary-card">
+                <h3>QoS Priority Ratio</h3>
+                <p id="highPriority">0%</p>
+            </div>
+            <div class="summary-card">
+                <h3>Queues in Use</h3>
+                <p id="queueCount">0</p>
+            </div>
+        </div>
+
+        <div class="stats-grid">
+            <div class="metric-chip">Protocols tracked: <span id="protocolCount">0</span></div>
+            <div class="metric-chip">Traffic scenarios: <span id="scenarioTag">Baseline</span></div>
+            <div class="metric-chip">QoS value dumped: <span id="dumpedCount">0</span></div>
+            <div class="metric-chip">Real-time rule log: <span id="ruleStatus">Active</span></div>
+            <div class="metric-chip">Dashboard refresh: <span id="refreshTime">--</span></div>
+        </div>
+
+        <div class="dashboard-grid">
+            <div class="panel chart-panel" style="display:grid; gap:20px;">
+                <div class="panel-header">
+                    <h2>Traffic Built for QoS</h2>
+                    <p class="small-note">Service classification, priority assignment, and queue mapping shown in real time.</p>
+                </div>
+                <div class="chart-row">
+                    <div class="chart-area"><canvas id="trafficChart"></canvas></div>
+                    <div class="chart-area"><canvas id="priorityChart"></canvas></div>
+                </div>
+                <div class="chart-row">
+                    <div class="chart-area"><canvas id="serviceChart"></canvas></div>
+                    <div class="chart-area"><canvas id="trendChart"></canvas></div>
+                </div>
+            </div>
+
+            <div class="panel log-panel">
+                <div class="panel-header">
+                    <h2>Recent Traffic Log</h2>
+                    <p class="small-note">Latest flows show protocol, service, queue assignment, and priority.</p>
+                    <div id="protocolFilters" style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+                        <button class="filter-pill active" data-filter="All" onclick="setProtocolFilter('All')">All</button>
+                        <button class="filter-pill" data-filter="ICMP" onclick="setProtocolFilter('ICMP')">ICMP</button>
+                        <button class="filter-pill" data-filter="TCP" onclick="setProtocolFilter('TCP')">TCP</button>
+                        <button class="filter-pill" data-filter="UDP" onclick="setProtocolFilter('UDP')">UDP</button>
+                    </div>
+                </div>
+                <div class="log-table-wrap" style="flex: 1;">
+                    <table id="logsTable">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Source</th>
+                                <th>Destination</th>
+                                <th>Service</th>
+                                <th>Priority</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div id="emptyState" class="empty-state" style="display:none;">
+                    No traffic logs available yet.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let trafficChart, priorityChart, serviceChart, trendChart;
+        let allLogs = [];
+        let currentFilter = 'All';
+
+        function formatTimestamp(ts) {
+            if (ts === undefined || ts === null || ts === '') {
+                return '-';
+            }
+            const time = Number(ts) * 1000;
+            return Number.isNaN(time) ? String(ts) : new Date(time).toLocaleString();
+        }
+
+        function initCharts() {
+            const trafficCtx = document.getElementById('trafficChart').getContext('2d');
+            trafficChart = new Chart(trafficCtx, {
+                type: 'bar',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Protocol flows',
+                        data: [],
+                        backgroundColor: ['#2563eb', '#22c55e', '#f97316', '#8b5cf6', '#ec4899'],
+                        borderRadius: 10,
+                        borderWidth: 0,
+                        barPercentage: 0.75,
+                        categoryPercentage: 0.7
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { mode: 'nearest', intersect: true }
+                    },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: '#cbd5e1' } },
+                        y: { beginAtZero: true, ticks: { stepSize: 1, color: '#cbd5e1' }, grid: { color: 'rgba(255,255,255,0.08)' } }
+                    },
+                    maintainAspectRatio: false,
+                    onClick: (evt) => {
+                        const points = trafficChart.getElementsAtEventForMode(evt, 'nearest', { intersect: true }, true);
+                        if (points.length) {
+                            const firstPoint = points[0];
+                            const label = trafficChart.data.labels[firstPoint.index];
+                            if (label) {
+                                setProtocolFilter(label);
+                            }
+                        }
+                    }
+                }
+            });
+
+            const priorityCtx = document.getElementById('priorityChart').getContext('2d');
+            priorityChart = new Chart(priorityCtx, {
+                type: 'bar',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Flow Count',
+                        data: [],
+                        backgroundColor: '#2563eb',
+                        borderRadius: 12,
+                        barPercentage: 0.7,
+                        categoryPercentage: 0.7,
+                        borderSkipped: false
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: '#cbd5e1' } },
+                        y: { beginAtZero: true, ticks: { stepSize: 1, color: '#cbd5e1' } }
+                    },
+                    maintainAspectRatio: false
+                }
+            });
+
+            const serviceCtx = document.getElementById('serviceChart').getContext('2d');
+            serviceChart = new Chart(serviceCtx, {
+                type: 'polarArea',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        data: [],
+                        backgroundColor: ['#2563eb', '#22c55e', '#f97316', '#8b5cf6', '#ec4899', '#14b8a6'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { position: 'bottom', labels: { boxWidth: 14, padding: 16, color: '#e2e8f0' } } },
+                    maintainAspectRatio: false
+                }
+            });
+
+            const trendCtx = document.getElementById('trendChart').getContext('2d');
+            trendChart = new Chart(trendCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        {
+                            label: 'Total flows',
+                            data: [],
+                            borderColor: '#22c55e',
+                            backgroundColor: 'rgba(34, 197, 94, 0.18)',
+                            tension: 0.35,
+                            fill: true,
+                            pointRadius: 2
+                        },
+                        {
+                            label: 'High-priority flows',
+                            data: [],
+                            borderColor: '#2563eb',
+                            backgroundColor: 'rgba(37, 99, 235, 0.18)',
+                            tension: 0.35,
+                            fill: true,
+                            pointRadius: 2
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { labels: { color: '#e2e8f0' } }
+                    },
+                    scales: {
+                        x: {
+                            ticks: { color: '#cbd5e1' },
+                            grid: { color: 'rgba(255,255,255,0.08)' }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: { color: '#cbd5e1' },
+                            grid: { color: 'rgba(255,255,255,0.08)' }
+                        }
+                    },
+                    maintainAspectRatio: false
+                }
+            });
+        }
+
+        function renderLogs() {
+            const tbody = document.querySelector('#logsTable tbody');
+            tbody.innerHTML = '';
+            const filteredLogs = currentFilter === 'All'
+                ? allLogs
+                : allLogs.filter(log => log.protocol_name === currentFilter);
+
+            if (!filteredLogs.length) {
+                document.getElementById('emptyState').style.display = 'block';
+                document.querySelector('#logsTable').style.display = 'none';
+                return;
+            }
+
+            document.getElementById('emptyState').style.display = 'none';
+            document.querySelector('#logsTable').style.display = 'table';
+            filteredLogs.forEach(log => {
+                const row = tbody.insertRow();
+                row.insertCell().textContent = formatTimestamp(log.timestamp);
+                row.insertCell().textContent = log.src_ip || '-';
+                row.insertCell().textContent = log.dst_ip || '-';
+                row.insertCell().textContent = log.service || log.protocol_name || '-';
+                row.insertCell().textContent = log.priority || '-';
+            });
+        }
+
+        function setProtocolFilter(filter) {
+            currentFilter = filter;
+            document.querySelectorAll('.filter-pill').forEach(button => {
+                button.classList.toggle('active', button.dataset.filter === filter);
+            });
+            renderLogs();
+        }
+
+        function updateDashboard() {
+            const statusText = document.getElementById('statusText');
+            statusText.textContent = 'Loading latest QoS data...';
+
+            fetch('/api/stats')
+                .then(response => {
+                    if (!response.ok) throw new Error('Backend status ' + response.status);
+                    return response.json();
+                })
+                .then(data => {
+                    const now = new Date();
+                    statusText.textContent = 'Updated ' + now.toLocaleTimeString();
+                    document.getElementById('refreshTime').textContent = now.toLocaleTimeString();
+                    document.getElementById('totalLogs').textContent = data.total_logs;
+                    document.getElementById('protocolCount').textContent = data.protocol_count;
+                    document.getElementById('serviceCount').textContent = data.service_count;
+                    document.getElementById('queueCount').textContent = data.queue_count;
+                    document.getElementById('dumpedCount').textContent = data.dumped_high_priority_count || 0;
+                    document.getElementById('highPriority').textContent = data.high_priority_ratio + '%';
+                    document.getElementById('scenarioTag').textContent = data.high_priority_ratio > 60 ? 'QoS-enabled congestion' : 'Baseline traffic';
+
+                    const trafficLabels = Object.keys(data.traffic_distribution || {});
+                    const trafficData = Object.values(data.traffic_distribution || {});
+                    trafficChart.data.labels = trafficLabels;
+                    trafficChart.data.datasets[0].data = trafficData;
+                    trafficChart.update();
+
+                    const priorityLabels = Object.keys(data.priority_distribution || {});
+                    const priorityData = Object.values(data.priority_distribution || {});
+                    priorityChart.data.labels = priorityLabels;
+                    priorityChart.data.datasets[0].data = priorityData;
+                    priorityChart.update();
+
+                    const serviceLabels = Object.keys(data.service_distribution || {});
+                    const serviceData = Object.values(data.service_distribution || {});
+                    serviceChart.data.labels = serviceLabels;
+                    serviceChart.data.datasets[0].data = serviceData;
+                    serviceChart.update();
+
+                    const timeline = data.traffic_timeline || [];
+                    trendChart.data.labels = timeline.map(point => new Date(point.time * 1000).toLocaleTimeString());
+                    trendChart.data.datasets[0].data = timeline.map(point => point.total);
+                    trendChart.data.datasets[1].data = timeline.map(point => point.high_priority);
+                    trendChart.update();
+
+                    allLogs = data.recent_logs || [];
+                    renderLogs();
+                })
+                .catch(error => {
+                    document.getElementById('statusText').textContent = 'Backend unavailable. Ensure Flask is running.';
+                    console.error('Error loading dashboard data:', error);
+                });
+        }
+
+        initCharts();
+        updateDashboard();
+        setInterval(updateDashboard, 2000);
+        window.addEventListener('focus', updateDashboard);
+    </script>
+</body>
+</html>
